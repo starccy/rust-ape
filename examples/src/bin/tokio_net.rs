@@ -53,8 +53,8 @@ async fn echo_roundtrips() {
                     if n == 0 {
                         break;
                     }
-                    sock.write_all(&buf[..n]).await.expect("server write");
                     counter.fetch_add(1, Ordering::Relaxed);
+                    sock.write_all(&buf[..n]).await.expect("server write");
                 }
             });
         }

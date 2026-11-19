@@ -1,5 +1,5 @@
-//! The NT .exe magic in shim/suffix.c. On Windows a bare name that
-//! misses is found as name.exe by metadata, access and spawn, also when
+//! The NT .exe magic in the fork (libc/calls/exesuffix-nt.c). On Windows
+//! a bare name that misses is found as name.exe by metadata, access and spawn, also when
 //! a symlink points at the bare name. A name with an extension, or one
 //! in a directory that doesn't exist, stays missing. Elsewhere nothing
 //! is retried.

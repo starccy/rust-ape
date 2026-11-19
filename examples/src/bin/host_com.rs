@@ -195,10 +195,11 @@ fn main() {
             .expect("CoInitializeEx");
     }
 
-    // an error made by the host, with the host's text for it
+    // an error made by the host, with the host's text for it, in whatever
+    // language the host speaks
     let err = Error::from(HRESULT(0x80070490u32 as i32));
     println!("error text from the host: {err}");
-    assert!(err.message().contains("not found"), "{err}");
+    assert!(!err.message().is_empty(), "{err}");
 
     interfaces_declared_here();
 

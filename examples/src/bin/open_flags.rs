@@ -154,14 +154,7 @@ fn main() {
     assert_eq!(rc, 0, "fstatat through an O_PATH dirfd");
     let mut byte = [0u8; 1];
     let err = (&d).read(&mut byte).expect_err("read on an O_PATH fd");
-    // XNU has no descriptor kind that refuses reads, so there the open is
-    // O_EVTONLY and reading the directory fails as any directory read does
-    let want = if ape::is_xnu() {
-        libc::EISDIR
-    } else {
-        libc::EBADF
-    };
-    assert_eq!(err.raw_os_error(), Some(want), "read gave {err}");
+    assert_eq!(err.raw_os_error(), Some(libc::EBADF), "read gave {err}");
     let link = dir.path().join("link");
     std::os::unix::fs::symlink("sub/inner", &link).expect("symlink");
     let l = open_path(&link, libc::O_NOFOLLOW);

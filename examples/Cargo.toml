@@ -31,8 +31,7 @@ smol = "2"
 # Pulls in getrandom.
 rand = "0.10.2"
 tempfile = "3.27.0"
-# errno_codes compares raw_os_error against these constants; resolves to the
-# cosmo-adapted copy through [patch.crates-io] like everything else.
+# errno_codes compares raw_os_error against these constants
 libc = "0.2"
 sha2 = "0.11.0"
 blake3 = "1.8.6"
@@ -106,6 +105,3 @@ sqlite3 = { windows = ["winsqlite3.dll", "sqlite3.dll"] }
 # host_layout: the test library once more, declared by lp-sys the way a
 # -sys crate does; the builds are in the zip store, see bundle.toml
 lp = { linux = ["/usr/lib/rust-ape-layout-test/liblp-x86_64.so", "/usr/lib/rust-ape-layout-test/liblp-aarch64.so"], macos = ["/usr/lib/rust-ape-layout-test/liblp.dylib"], windows = ["/usr/lib/rust-ape-layout-test/lp.dll"] }
-
-[patch.crates-io]
-libc = { path = "../vendor/patches/libc" }

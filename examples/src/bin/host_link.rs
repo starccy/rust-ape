@@ -336,7 +336,12 @@ fn main() {
                     pragma(db, c"pragma temp_store_directory").as_deref(),
                     Some("/rust-ape/set-after-load")
                 );
-                let tmp = std::env::temp_dir().to_string_lossy().into_owned();
+                // the library checks the directory with the host's own libc,
+                // so it gets the host's spelling of it
+                let tmp = ape::host::host_path(std::env::temp_dir())
+                    .expect("host_path")
+                    .into_string()
+                    .unwrap();
                 let set = CString::new(format!("pragma temp_store_directory = '{tmp}'")).unwrap();
                 pragma(db, &set);
                 let now = unsafe { CStr::from_ptr(ffi::sqlite3_temp_directory) };

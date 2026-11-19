@@ -1,8 +1,8 @@
 //! Blocking file IO
 //!
-//! Every `metadata()` here goes through `struct stat`. libc.patch
-//! has to redefine layout for aarch64, or the wrong offset makes `is_file()` lies
-//! instead of failing.
+//! Every `metadata()` here goes through `struct stat`, whose layout
+//! differs between x86_64 and aarch64. A wrong offset makes `is_file()`
+//! lie instead of failing.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};

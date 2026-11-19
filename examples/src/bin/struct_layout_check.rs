@@ -2,10 +2,9 @@
 //!
 //! shim/layouts.c pins cosmo's struct offsets to literal numbers; this file
 //! pins the libc crate's musl side to the same numbers, for both target
-//! arches. If both compile, stat/dirent/timespec/flock/ucontext can keep
-//! passing through the shim without repacking. It also guards the
-//! hand-aligned aarch64 stat in patches/libc.patch; if that patch is wrong,
-//! the assert here names the field that moved.
+//! arches. If both compile, stat/dirent/timespec/flock/ucontext cross the
+//! libc boundary as they are. Nothing in the libc crate is patched, so
+//! these two files are what notices a layout moving on either side.
 
 use std::mem::{align_of, offset_of, size_of};
 
@@ -20,13 +19,28 @@ const _: () = {
     assert!(offset_of!(libc::timespec, tv_nsec) == 8);
     assert!(size_of::<libc::timespec>() == 16);
 
+    // musl's layout for each architecture; shim/layouts.c pins the fork's
+    // struct stat to the same numbers
     assert!(offset_of!(libc::stat, st_dev) == 0);
     assert!(offset_of!(libc::stat, st_ino) == 8);
-    assert!(offset_of!(libc::stat, st_nlink) == 16);
-    assert!(offset_of!(libc::stat, st_mode) == 24);
-    assert!(offset_of!(libc::stat, st_uid) == 28);
-    assert!(offset_of!(libc::stat, st_gid) == 32);
-    assert!(offset_of!(libc::stat, st_rdev) == 40);
+    #[cfg(target_arch = "x86_64")]
+    {
+        assert!(offset_of!(libc::stat, st_nlink) == 16);
+        assert!(offset_of!(libc::stat, st_mode) == 24);
+        assert!(offset_of!(libc::stat, st_uid) == 28);
+        assert!(offset_of!(libc::stat, st_gid) == 32);
+        assert!(offset_of!(libc::stat, st_rdev) == 40);
+        assert!(size_of::<libc::stat>() == 144);
+    }
+    #[cfg(target_arch = "aarch64")]
+    {
+        assert!(offset_of!(libc::stat, st_mode) == 16);
+        assert!(offset_of!(libc::stat, st_nlink) == 20);
+        assert!(offset_of!(libc::stat, st_uid) == 24);
+        assert!(offset_of!(libc::stat, st_gid) == 28);
+        assert!(offset_of!(libc::stat, st_rdev) == 32);
+        assert!(size_of::<libc::stat>() == 128);
+    }
     assert!(offset_of!(libc::stat, st_size) == 48);
     assert!(offset_of!(libc::stat, st_blksize) == 56);
     assert!(offset_of!(libc::stat, st_blocks) == 64);
@@ -36,15 +50,14 @@ const _: () = {
     assert!(offset_of!(libc::stat, st_mtime_nsec) == 96);
     assert!(offset_of!(libc::stat, st_ctime) == 104);
     assert!(offset_of!(libc::stat, st_ctime_nsec) == 112);
-    assert!(size_of::<libc::stat>() == 144);
 
     assert!(offset_of!(libc::utsname, sysname) == 0);
-    assert!(offset_of!(libc::utsname, nodename) == 150);
-    assert!(offset_of!(libc::utsname, release) == 300);
-    assert!(offset_of!(libc::utsname, version) == 450);
-    assert!(offset_of!(libc::utsname, machine) == 600);
-    assert!(offset_of!(libc::utsname, domainname) == 750);
-    assert!(size_of::<libc::utsname>() == 900);
+    assert!(offset_of!(libc::utsname, nodename) == 65);
+    assert!(offset_of!(libc::utsname, release) == 130);
+    assert!(offset_of!(libc::utsname, version) == 195);
+    assert!(offset_of!(libc::utsname, machine) == 260);
+    assert!(offset_of!(libc::utsname, domainname) == 325);
+    assert!(size_of::<libc::utsname>() == 390);
 
     // musl's statfs as it is; the fork keeps f_owner and f_fstypename
     // inside f_spare.
@@ -69,15 +82,13 @@ const _: () = {
 
     assert!(size_of::<libc::pthread_attr_t>() == 56);
 
-    // widened from musl's 40 to cosmo's 64 in patches/libc.patch;
     // pthread_mutex.rs is the live check
-    assert!(size_of::<libc::pthread_mutex_t>() == 64);
+    assert!(size_of::<libc::pthread_mutex_t>() == 40);
     assert!(align_of::<libc::pthread_mutex_t>() == 8);
 
-    // sem_t is widened from musl's 32 to cosmo's 256: sem_init() writes the
-    // whole cosmo union into the caller's buffer.
-    assert!(size_of::<libc::sem_t>() == 256);
-    assert!(align_of::<libc::sem_t>() == 8);
+    // musl's own 32 bytes against cosmo's 256. The fork keeps an unnamed
+    // semaphore inside the first 32; posix_sem.rs is the live check.
+    assert!(size_of::<libc::sem_t>() == 32);
 
     assert!(offset_of!(libc::dirent, d_ino) == 0);
     assert!(offset_of!(libc::dirent, d_off) == 8);

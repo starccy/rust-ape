@@ -112,9 +112,23 @@ impl Scene {
         if w == 0 || h == 0 {
             return;
         }
+        // the frame on screen stays, cut or stretched at its edges to the
+        // new size, until one drawn at that size takes its place
+        let (ow, oh) = (self.w as usize, self.h as usize);
+        let (nw, nh) = (w as usize, h as usize);
+        let mut pixels = vec![0; nw * nh];
+        if ow > 0 && oh > 0 && self.pixels.len() == ow * oh {
+            for y in 0..nh {
+                let from = &self.pixels[y.min(oh - 1) * ow..][..ow];
+                let to = &mut pixels[y * nw..][..nw];
+                let n = ow.min(nw);
+                to[..n].copy_from_slice(&from[..n]);
+                to[n..].fill(from[ow - 1]);
+            }
+        }
+        self.pixels = pixels;
         self.w = w;
         self.h = h;
-        self.pixels = vec![0; (w * h) as usize];
         self.threads = std::env::var("HOST_GUI_THREADS")
             .ok()
             .and_then(|v| v.parse().ok())
