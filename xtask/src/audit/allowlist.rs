@@ -1,4 +1,4 @@
-//! patches/audit.toml: the constant families and the allowed gaps.
+//! audit/audit.toml: the constant families and the allowed gaps.
 
 use std::collections::BTreeMap;
 use std::fmt::Write as _;
@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail};
 
 use super::ConstRow;
 
-/// One [[family]] of patches/audit.toml.
+/// One [[family]] of audit/audit.toml.
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Family {
@@ -21,7 +21,7 @@ pub(super) struct Family {
     pub(super) consumers: Vec<String>,
 }
 
-/// patches/audit.toml
+/// audit/audit.toml
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct AuditFile {

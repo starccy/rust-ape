@@ -9,17 +9,12 @@
 PATH_MAX = "buffer sizing on the Rust side; cosmo's own limit (1024) still applies to what it is handed"
 PIPE_BUF = "never passed down"
 BUFSIZ = "never passed down"
-IPPROTO_MAX = "never passed down"
 CPU_SETSIZE = "callers pass the byte size of their own cpu_set_t along"
 SOMAXCONN = "a backlog is a plain number"
 O_ACCMODE = "masks what the fcntl shim returns, which is Linux-coded already"
 MINSIGSTKSZ = "cosmo's getauxval answers AT_MINSIGSTKSZ with its own minimum and std sizes its stack from that"
 SIGSTKSZ = "same"
 PTHREAD_STACK_MIN = "cosmo's pthread_attr_setstacksize rounds a smaller size up to its own minimum"
-
-# values with no counterpart to map to
-SCM_CREDENTIALS = "Linux-only ancillary data; std's use sits behind an unstable feature"
-SCM_TIMESTAMP = "SOL_SOCKET cmsg types other than SCM_RIGHTS pass raw; nothing here reads timestamps"
 
 [allow.fn]
 getaddrinfo = "families, socket types and protocols are Linux's in cosmo; IPPROTO_MAX is only a bound"

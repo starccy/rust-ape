@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Sweep every struct/union the patched libc crate declares and compare its
+"""Sweep every struct/union the libc crate declares and compare its
 size against what cosmo's public headers say, to catch the whole
 cosmo-outgrows-musl class of bugs (utsname 900v390, statfs 144v120,
 pthread_attr_t 64v56) in one pass instead of one crashing project at a time.
 
-Rust side: enumerate `pub struct`/`pub union` names in vendor/patches/libc,
+Rust side: enumerate `pub struct`/`pub union` names in the libc crate
+rust-src ships, which is the one std is built with,
 generate a probe binary that prints size_of for each, prune the names that
 don't exist on x86_64-musl by iterating on rustc errors, run it.
 
@@ -30,7 +31,19 @@ from typing import List, Dict
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-LIBC_SRC = ROOT / "vendor/patches/libc/src"
+
+
+def std_libc_src() -> Path:
+    sysroot = subprocess.run(
+        ["rustc", "--print", "sysroot"], cwd=ROOT, check=True, capture_output=True, text=True
+    ).stdout.strip()
+    found = sorted(Path(sysroot).glob("lib/rustlib/src/rust/library/vendor/libc-*/src"))
+    if len(found) != 1:
+        sys.exit(f"expected one libc under rust-src's vendor/, found {found}")
+    return found[0]
+
+
+LIBC_SRC = std_libc_src()
 PROBE_C = ROOT / "scripts/struct-probe.c"
 WORK = ROOT / "target/struct-scan"
 LIB_FILE = WORK / "src/lib.rs"
@@ -43,7 +56,8 @@ RUST_TARGET = "x86_64-unknown-linux-musl"
 # in the report. Add entries only with an explanation of where the delta is
 # absorbed.
 ALLOWLIST = {
-    "sigaction": "shim/signal.c repacks via lin_sigaction, musl's shape",
+    "sem_t": "the fork keeps an unnamed semaphore inside musl's 32 bytes",
+    "tcp_info": "getsockopt() copies no more than the caller's optlen",
 }
 
 

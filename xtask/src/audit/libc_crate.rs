@@ -13,8 +13,8 @@ use super::ARCHES;
 use crate::util;
 
 /// Search order inside the libc crate for one arch. most specific first.
-pub(super) fn libc_search_paths(root: &Path, arch: &str) -> Vec<PathBuf> {
-    let src = root.join("vendor/patches/libc/src");
+pub(super) fn libc_search_paths(libc_dir: &Path, arch: &str) -> Vec<PathBuf> {
+    let src = libc_dir.join("src");
     [
         format!("unix/linux_like/linux/musl/b64/{arch}/mod.rs"),
         "unix/linux_like/linux/musl/b64/mod.rs".into(),
@@ -32,11 +32,11 @@ pub(super) fn libc_search_paths(root: &Path, arch: &str) -> Vec<PathBuf> {
     .collect()
 }
 
-pub(super) fn scrape_const_names(root: &Path) -> Result<Vec<String>> {
-    let src = root.join("vendor/patches/libc/src");
+pub(super) fn scrape_const_names(libc_dir: &Path) -> Result<Vec<String>> {
+    let src = libc_dir.join("src");
     let mut files: Vec<PathBuf> = ARCHES
         .iter()
-        .flat_map(|a| libc_search_paths(root, a))
+        .flat_map(|a| libc_search_paths(libc_dir, a))
         .collect();
     for sub in ["new/linux_uapi", "new/musl", "new/common"] {
         util::walk(&src.join(sub), "rs", &mut files)?;
@@ -73,6 +73,7 @@ pub(super) fn rust_values(
     names: &[String],
     fns: &[String],
 ) -> Result<(HashMap<String, i128>, HashSet<String>)> {
+    let libc_dir = crate::toolchain::config::std_libc_dir()?;
     let dir = work.join("rs");
     fs::create_dir_all(dir.join("src"))?;
     fs::write(
@@ -80,7 +81,7 @@ pub(super) fn rust_values(
         format!(
             "[package]\nname = \"audit-probe\"\nversion = \"0.0.0\"\nedition = \"2024\"\n\n\
              [dependencies]\nlibc = {{ path = \"{}\", default-features = false }}\n\n[workspace]\n",
-            root.join("vendor/patches/libc").display()
+            libc_dir.display()
         ),
     )?;
     const HEADER: &str =
@@ -107,14 +108,12 @@ pub(super) fn rust_values(
             }
         }
         fs::write(dir.join("src/lib.rs"), text)?;
-        let deps = dir.join(format!("target/{arch}-unknown-linux-musl/debug/deps"));
-        if let Ok(rd) = fs::read_dir(&deps) {
-            for e in rd.flatten() {
-                let p = e.path();
-                if p.extension().is_some_and(|x| x == "ll") {
-                    let _ = fs::remove_file(p);
-                }
-            }
+        // deps/ before cargo 1.100, build/<package>/<hash>/out/ since
+        let deps = dir.join(format!("target/{arch}-unknown-linux-musl/debug"));
+        let mut stale = Vec::new();
+        util::walk(&deps, "ll", &mut stale)?;
+        for p in stale {
+            let _ = fs::remove_file(p);
         }
         let out = Command::new("cargo")
             .current_dir(&dir)
@@ -136,13 +135,13 @@ pub(super) fn rust_values(
             .output()
             .context("running cargo for the constant probe")?;
         if out.status.success() {
-            let ll = fs::read_dir(&deps)?
-                .flatten()
-                .map(|e| e.path())
+            let mut lls = Vec::new();
+            util::walk(&deps, "ll", &mut lls)?;
+            let ll = lls
+                .into_iter()
                 .find(|p| {
-                    p.extension().is_some_and(|x| x == "ll")
-                        && p.file_name()
-                            .is_some_and(|f| f.to_string_lossy().starts_with("audit_probe"))
+                    p.file_name()
+                        .is_some_and(|f| f.to_string_lossy().starts_with("audit_probe"))
                 })
                 .context("the probe built but left no .ll file")?;
             let exist = live

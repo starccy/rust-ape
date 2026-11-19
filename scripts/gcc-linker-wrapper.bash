@@ -117,8 +117,8 @@ fi
 # binary gets it: std's current_exe and the monitoring crates read /proc.
 args+=("-Wl,-u,procfs")
 
-# The Linux-personality shim (shim/*.c): the patched std/libc/errno crates
-# resolve __ape_shim_* to it. Compiled here, cached per arch, so an edited
+# The shim (shim/*.c): layout asserts against the fork's headers and the
+# XDG defaults. Compiled here, cached per arch, so an edited
 # shim is always what gets linked; the temp + mv keeps parallel links from
 # reading a half-written object.
 # tiny objects get their own cache names so switching modes never links a

@@ -21,10 +21,6 @@ pub struct Metadata {
 pub struct Package {
     pub id: String,
     pub name: String,
-    pub version: String,
-    /// None for path and git dependencies; a registry URL otherwise. This is
-    /// how we tell a patched crate from one that slipped back to crates.io.
-    pub source: Option<String>,
     pub targets: Vec<Target>,
     /// `[package.metadata]` from Cargo.toml
     #[serde(default)]
@@ -44,15 +40,6 @@ pub struct Target {
 pub struct Resolve {
     /// None in a virtual workspace, where no single package is the root.
     pub root: Option<String>,
-}
-
-impl Package {
-    /// Whether cargo resolved this one from the registry rather than a patch.
-    pub fn from_registry(&self) -> bool {
-        self.source
-            .as_deref()
-            .is_some_and(|s| s.contains("crates.io"))
-    }
 }
 
 pub fn load(project: &Path) -> Result<Metadata> {

@@ -36,7 +36,7 @@ pub struct Options {
     /// references, and every function the libc crate declares that goes
     /// straight to cosmo
     pub all: bool,
-    /// Rewrite patches/std-imports.txt from this build instead of checking
+    /// Rewrite audit/std-imports.txt from this build instead of checking
     /// against it
     pub update_std_imports: bool,
 }
@@ -140,13 +140,15 @@ pub fn run(args: &Options) -> Result<()> {
     };
     let syscons = parse_consts_sh(&consts_sh)?;
 
-    let names = scrape_const_names(&root)?;
+    // the declarations std itself is built with
+    let libc_dir = crate::toolchain::config::std_libc_dir()?;
+    let names = scrape_const_names(&libc_dir)?;
     println!(
         "==> {} constant names in the libc crate's linux-musl files",
         names.len()
     );
 
-    let signatures = fn_signatures(&root)?;
+    let signatures = fn_signatures(&libc_dir)?;
     let mut fn_names: Vec<String> = signatures.keys().cloned().collect();
     fn_names.sort();
     // functions rustc accepts for the real targets, which settles the cfg
@@ -164,7 +166,7 @@ pub fn run(args: &Options) -> Result<()> {
         musl.insert(arch, m);
     }
 
-    let (allow, families) = load_audit_file(&root.join("patches/audit.toml"))?;
+    let (allow, families) = load_audit_file(&root.join("audit/audit.toml"))?;
 
     let (imports, cosmo_defined) = libc_imports(&root, &args.project, &args.profile)?;
     let std_imports_ok = check_std_imports(&root, &imports, args.update_std_imports)?;
@@ -235,11 +237,9 @@ pub fn run(args: &Options) -> Result<()> {
             } else {
                 "unsupported"
             }
-        } else if consumers_of(&families, name).is_some_and(|fns| {
-            !fns.iter().any(|f| {
-                imports.contains_key(f.as_str()) || imports.contains_key(&format!("__ape_shim_{f}"))
-            })
-        }) {
+        } else if consumers_of(&families, name)
+            .is_some_and(|fns| !fns.iter().any(|f| imports.contains_key(f.as_str())))
+        {
             // nothing in this build calls a function that takes it
             "idle"
         } else if allow.consts.matches(name) {
@@ -264,7 +264,7 @@ pub fn run(args: &Options) -> Result<()> {
     // what is wrong with sending `func` straight to cosmo, if anything:
     // (is a family with a differing value involved, what to show)
     let judge = |func: &String| -> Option<(bool, String)> {
-        if func.starts_with("__ape_shim_") || PLAIN.contains(&func.as_str()) {
+        if PLAIN.contains(&func.as_str()) {
             return None;
         }
         let differing: Vec<&str> = hot
@@ -307,9 +307,8 @@ pub fn run(args: &Options) -> Result<()> {
     if args.all {
         let mut unused: Vec<&String> = signatures
             .iter()
-            .filter(|(name, decl)| {
-                !decl.redirected
-                    && declared.contains(*name)
+            .filter(|(name, _)| {
+                declared.contains(*name)
                     && cosmo_defined.contains(*name)
                     && !imports.contains_key(*name)
             })
@@ -405,7 +404,7 @@ pub fn run(args: &Options) -> Result<()> {
             println!("  {:<28} ({}) from {}", r.name, r.families, r.crates);
         }
         println!(
-            "  add each to a [[family]] in patches/audit.toml, or to its [allow.fn] with a reason"
+            "  add each to a [[family]] in audit/audit.toml, or to its [allow.fn] with a reason"
         );
     }
     for (title, verdict) in [
@@ -441,9 +440,7 @@ pub fn run(args: &Options) -> Result<()> {
         .chain(stale_fns.into_iter().map(|p| format!("fn {p}")))
         .collect();
     if !stale.is_empty() {
-        println!(
-            "\nwarning: patches/audit.toml allow entries that silenced nothing in this build:"
-        );
+        println!("\nwarning: audit/audit.toml allow entries that silenced nothing in this build:");
         for e in &stale {
             println!("  {e}");
         }
@@ -451,7 +448,7 @@ pub fn run(args: &Options) -> Result<()> {
     println!("\nfull tables: {}", work.join("consts.tsv").display());
     println!("             {}", work.join("functions.tsv").display());
     if failed {
-        bail!("audit found gaps; fix them or explain them in patches/audit.toml");
+        bail!("audit found gaps; fix them or explain them in audit/audit.toml");
     }
     if !std_imports_ok {
         bail!(

@@ -16,6 +16,11 @@ pub struct BuildArgs {
     /// --strace/--ftrace machinery in exchange for a smaller binary
     #[arg(long)]
     tiny: bool,
+    /// Keep the symbol tables in the zip store for --ftrace and cosmo's own
+    /// crash backtraces. Rust panics never read them, so they're left out
+    /// by default
+    #[arg(long)]
+    symtab: bool,
     /// Force a std/libc rebuild (useful after hand-editing vendor/library)
     #[arg(long)]
     clean_std: bool,
@@ -47,6 +52,7 @@ pub fn run(args: &BuildArgs) -> Result<()> {
         project: args.project.clone(),
         release: args.release,
         tiny: args.tiny,
+        symtab: args.symtab,
         clean_std: args.clean_std,
         package: args.package.clone(),
         bin: args.bin.clone(),

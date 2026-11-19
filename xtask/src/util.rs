@@ -112,20 +112,6 @@ pub fn sha256_file(path: &Path) -> Result<String> {
     }))
 }
 
-pub fn apply_patch(dir: &Path, patch_file: &Path) -> Result<()> {
-    println!(
-        "==> applying {}",
-        patch_file.file_name().unwrap().to_string_lossy()
-    );
-    let f = fs::File::open(patch_file)
-        .with_context(|| format!("could not open {}", patch_file.display()))?;
-    run(Command::new("patch")
-        .args(["-p1", "-s"])
-        .arg("-d")
-        .arg(dir)
-        .stdin(f))
-}
-
 pub fn rm_rf(path: &Path) -> Result<()> {
     let is_link = fs::symlink_metadata(path)
         .map(|m| m.file_type().is_symlink())

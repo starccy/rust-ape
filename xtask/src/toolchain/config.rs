@@ -47,10 +47,6 @@ fn parse_nightly_date(channel: &str) -> Option<&str> {
     ok.then_some(date)
 }
 
-/// Crates needing a patch, as (name, version); patches live in patches/<name>.patch.
-/// libc must match what std depends on in library/Cargo.lock
-pub const PATCHED_CRATES: &[(&str, &str)] = &[("libc", "0.2.189")];
-
 /// Pinned to the official release zip. cosmocc itself is unmodified
 pub const COSMOCC_VERSION: &str = "4.0.2";
 pub const COSMOCC_SHA256: &str = "85b8c37a406d862e656ad4ec14be9f6ce474c1b436b9615e91a55208aced3f44";
@@ -111,25 +107,16 @@ pub fn std_libc_version() -> Result<String> {
         .with_context(|| format!("{} has no libc entry", lock.display()))
 }
 
-/// The patched libc has to be the version std asks for.
-pub fn check_std_libc() -> Result<()> {
-    let want = std_libc_version()?;
-    let (_, have) = PATCHED_CRATES
-        .iter()
-        .find(|&&(n, _)| n == "libc")
-        .context("libc missing from PATCHED_CRATES")?;
-    if *have != want {
-        bail!(
-            "std of {} depends on libc {want}, but patches/libc.patch is for libc {have}.\n\
-             Rebase the patch onto {want} and update PATCHED_CRATES in xtask/src/toolchain/config.rs",
-            rust_channel()?
-        );
+/// Where rust-src keeps the libc crate std is built with. The audit and
+/// the layout scan read the declarations from there.
+pub fn std_libc_dir() -> Result<std::path::PathBuf> {
+    let dir = rust_src_dir()?
+        .join("vendor")
+        .join(format!("libc-{}", std_libc_version()?));
+    if !dir.join("src").is_dir() {
+        bail!("rust-src has no {}", dir.display());
     }
-    Ok(())
-}
-
-pub fn crate_url(name: &str, version: &str) -> String {
-    format!("https://static.crates.io/crates/{name}/{name}-{version}.crate")
+    Ok(dir)
 }
 
 pub fn cosmocc_url() -> &'static str {

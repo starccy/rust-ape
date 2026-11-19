@@ -20,7 +20,7 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Cmd {
-    /// Install everything: restore vendor/ (patched crates, cosmocc) and render generated/
+    /// Install everything: restore vendor/ (cosmocc, the tls plugin) and render generated/
     Setup(cli::setup::SetupArgs),
     /// Scaffold a minimal project wired up to the SDK
     Generate(cli::generate::GenerateArgs),

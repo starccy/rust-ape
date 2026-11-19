@@ -15,24 +15,36 @@ CHECK(timespec, tv_sec, 0);
 CHECK(timespec, tv_nsec, 8);
 _Static_assert(sizeof(struct timespec) == 16, "timespec size");
 
+// musl's struct stat differs by architecture and the fork follows it. What
+// only other systems report (birth time, flags, generation) sits where
+// musl has padding, so the sizes have to match exactly.
 CHECK(stat, st_dev, 0);
 CHECK(stat, st_ino, 8);
+#ifdef __x86_64__
 CHECK(stat, st_nlink, 16);
 CHECK(stat, st_mode, 24);
 CHECK(stat, st_uid, 28);
 CHECK(stat, st_gid, 32);
 CHECK(stat, st_rdev, 40);
+_Static_assert(sizeof(struct stat) == 144, "cosmo stat size");
+#elif defined(__aarch64__)
+CHECK(stat, st_mode, 16);
+CHECK(stat, st_nlink, 20);
+CHECK(stat, st_uid, 24);
+CHECK(stat, st_gid, 28);
+CHECK(stat, st_rdev, 32);
+CHECK(stat, st_birthtime, 40);
+CHECK(stat, st_birthtimensec, 60);
+CHECK(stat, st_flags, 120);
+CHECK(stat, st_gen, 124);
+_Static_assert(sizeof(struct stat) == 128, "cosmo stat size");
+#endif
 CHECK(stat, st_size, 48);
 CHECK(stat, st_blksize, 56);
 CHECK(stat, st_blocks, 64);
 CHECK(stat, st_atim, 72);
 CHECK(stat, st_mtim, 88);
 CHECK(stat, st_ctim, 104);
-_Static_assert(sizeof(struct stat) >= 120, "stat tail");
-// musl's stat is 144 bytes (three trailing spare longs); cosmo puts
-// st_birthtim + st_gen there. Rust must never see a stat SMALLER than what
-// cosmo writes, or stack copies get clobbered past the end.
-_Static_assert(sizeof(struct stat) <= 144, "cosmo stat outgrew musl's 144 bytes");
 
 CHECK(dirent, d_ino, 0);
 CHECK(dirent, d_off, 8);
@@ -50,18 +62,23 @@ CHECK(flock, l_pid, 24);
 // inside. Anything bigger would let cosmo write past a musl-sized struct.
 _Static_assert(sizeof(struct flock) <= 32, "cosmo flock outgrew musl's 32 bytes");
 
-// cosmo's utsname is SYS_NMLN=150 per field where musl has 65, so the libc
-// crate's declaration is widened to match in patches/libc.patch rather than
-// repacked here. These numbers are what that patch has to keep hitting: get
-// them wrong and uname() writes past the caller's struct.
 #include <sys/utsname.h>
 CHECK(utsname, sysname, 0);
-CHECK(utsname, nodename, 150);
-CHECK(utsname, release, 300);
-CHECK(utsname, version, 450);
-CHECK(utsname, machine, 600);
-CHECK(utsname, domainname, 750);
-_Static_assert(sizeof(struct utsname) == 900, "cosmo utsname size");
+CHECK(utsname, nodename, 65);
+CHECK(utsname, release, 130);
+CHECK(utsname, version, 195);
+CHECK(utsname, machine, 260);
+CHECK(utsname, domainname, 325);
+_Static_assert(sizeof(struct utsname) == 390, "cosmo utsname size");
+
+// sigset_t is 8 bytes against musl's 128, which is fine as long as
+// it only crosses by pointer. Inside struct sigaction the fork pads it.
+#include <signal.h>
+CHECK(sigaction, sa_handler, 0);
+CHECK(sigaction, sa_mask, 8);
+CHECK(sigaction, sa_flags, 136);
+CHECK(sigaction, sa_restorer, 144);
+_Static_assert(sizeof(struct sigaction) == 152, "cosmo sigaction size");
 
 #include <sys/statfs.h>
 #include <sys/statvfs.h>
@@ -87,14 +104,12 @@ _Static_assert(sizeof(struct statvfs) <= 112,
 #include <pthread.h>
 _Static_assert(sizeof(pthread_attr_t) == 56, "cosmo pthread_attr_t size");
 
-// 64 bytes against musl's 40, widened in patches/libc.patch like sem_t
-_Static_assert(sizeof(pthread_mutex_t) == 64, "cosmo pthread_mutex_t size");
+_Static_assert(sizeof(pthread_mutex_t) == 40, "cosmo pthread_mutex_t size");
 _Static_assert(_Alignof(pthread_mutex_t) == 8, "cosmo pthread_mutex_t alignment");
 
-// cosmo's sem_t is a union padded out by void *sem_space[32] -- 256 bytes,
-// pointer-aligned -- against musl's 32 bytes of ints, and sem_init() writes
-// all of it. Widened to 256 in patches/libc.patch, same treatment as
-// utsname.
+// 256 bytes against musl's 32. The fork's sem_init() and friends stay
+// inside the first 32 for an unnamed semaphore, and a named one is
+// allocated by sem_open().
 #include <semaphore.h>
 _Static_assert(sizeof(sem_t) == 256, "cosmo sem_t size");
 _Static_assert(_Alignof(sem_t) == 8, "cosmo sem_t alignment");

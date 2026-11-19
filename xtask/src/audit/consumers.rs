@@ -127,7 +127,7 @@ pub(super) fn libc_imports(
 ) -> Result<(BTreeMap<String, BTreeSet<String>>, HashSet<String>)> {
     let deps = root
         .join(project)
-        .join(format!("target/x86_64-unknown-linux-musl/{profile}/deps"));
+        .join(format!("target/x86_64-unknown-linux-musl/{profile}"));
     let mut rlibs = Vec::new();
     util::walk(&deps, "rlib", &mut rlibs)?;
     if rlibs.is_empty() {
@@ -165,7 +165,7 @@ pub(super) fn libc_imports(
             let Some(sym) = line.split_whitespace().last() else {
                 continue;
             };
-            if !defined.contains(sym) && !sym.starts_with("__ape_shim_") {
+            if !defined.contains(sym) {
                 continue;
             }
             let file = line.split(".rlib:").next().unwrap_or("");
@@ -177,18 +177,17 @@ pub(super) fn libc_imports(
     Ok((out, defined))
 }
 
-/// The libc functions std itself calls, against the committed list. The
-/// shim's two remaining jobs (the sigaction repack, the .exe retry on
-/// stat/access/exec) only work if std keeps calling the entry points
-/// they wrap, and a toolchain bump can move std onto others (statx for
-/// stat, say) without anything failing to build. Additions and removals
-/// both need a look; the file is rewritten with --update-std-imports.
+/// The libc functions std itself calls, against the committed list. A
+/// toolchain bump can move std onto calls cosmo doesn't answer on every
+/// host (statx for stat, say) without anything failing to build.
+/// Additions and removals both need a look; the file is rewritten with
+/// --update-std-imports.
 pub(super) fn check_std_imports(
     root: &Path,
     imports: &BTreeMap<String, BTreeSet<String>>,
     update: bool,
 ) -> Result<bool> {
-    let file = root.join("patches/std-imports.txt");
+    let file = root.join("audit/std-imports.txt");
     let now: BTreeSet<&str> = imports
         .iter()
         .filter(|(_, crates)| crates.contains("std"))
@@ -198,8 +197,7 @@ pub(super) fn check_std_imports(
         let mut text = String::from(
             "# The libc functions std calls, as found by `cargo xtask audit` in the\n\
              # examples build. Regenerate with `cargo xtask audit --update-std-imports`\n\
-             # after checking that every new name lands where it should: a name the\n\
-             # shim wraps for policy has to keep its __ape_shim_ redirect, and a new\n\
+             # after checking that every new name lands where it should: a new\n\
              # Linux-only call needs cosmo to answer it on every host.\n",
         );
         for s in &now {
@@ -227,7 +225,7 @@ pub(super) fn check_std_imports(
         println!("std imports: {} names, unchanged", now.len());
         return Ok(true);
     }
-    println!("\nstd's libc imports differ from patches/std-imports.txt:");
+    println!("\nstd's libc imports differ from audit/std-imports.txt:");
     for s in &added {
         println!("  + {s}");
     }
@@ -261,23 +259,17 @@ fn nm_lines(cmd: &mut Command) -> Result<Vec<String>> {
 pub(super) struct Decl {
     /// (name, type)
     pub(super) params: Vec<(String, String)>,
-    /// carries a `link_name = "__ape_shim_..."` under cfg rust_ape_shim
-    pub(super) redirected: bool,
 }
 
 /// Every `pub fn` of the libc crate's linux-musl files.
-pub(super) fn fn_signatures(root: &Path) -> Result<HashMap<String, Decl>> {
+pub(super) fn fn_signatures(libc_dir: &Path) -> Result<HashMap<String, Decl>> {
     let mut out: HashMap<String, Decl> = HashMap::new();
     let mut files: Vec<PathBuf> = ARCHES
         .iter()
-        .flat_map(|a| libc_search_paths(root, a))
+        .flat_map(|a| libc_search_paths(libc_dir, a))
         .collect();
     for sub in ["new/linux_uapi", "new/musl", "new/common"] {
-        util::walk(
-            &root.join("vendor/patches/libc/src").join(sub),
-            "rs",
-            &mut files,
-        )?;
+        util::walk(&libc_dir.join("src").join(sub), "rs", &mut files)?;
     }
     let files: BTreeSet<PathBuf> = files.into_iter().collect();
     for f in files {
@@ -286,11 +278,6 @@ pub(super) fn fn_signatures(root: &Path) -> Result<HashMap<String, Decl>> {
         };
         let mut rest = text.as_str();
         while let Some(i) = rest.find("pub fn ") {
-            // attributes sit between the end of the previous item and here
-            let before = &rest[..i];
-            let item_start = before.rfind([';', '{', '}']).map_or(0, |k| k + 1);
-            let attrs = &before[item_start..];
-            let redirected = attrs.contains("rust_ape_shim") && attrs.contains("__ape_shim_");
             rest = &rest[i + 7..];
             let Some(open) = rest.find('(') else { break };
             let name = rest[..open].trim();
@@ -335,18 +322,8 @@ pub(super) fn fn_signatures(root: &Path) -> Result<HashMap<String, Decl>> {
                     cur.push(c);
                 }
             }
-            // cfg_if! branches for other systems declare the same names; the
-            // branch carrying the redirect is the one this target compiles
-            match out.entry(name.to_string()) {
-                std::collections::hash_map::Entry::Occupied(mut e) => {
-                    if redirected && !e.get().redirected {
-                        e.insert(Decl { params, redirected });
-                    }
-                }
-                std::collections::hash_map::Entry::Vacant(e) => {
-                    e.insert(Decl { params, redirected });
-                }
-            }
+            // cfg_if! branches for other systems declare the same names
+            out.entry(name.to_string()).or_insert(Decl { params });
         }
     }
     Ok(out)

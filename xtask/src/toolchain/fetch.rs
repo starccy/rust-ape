@@ -4,80 +4,35 @@ use std::process::Command;
 
 use anyhow::{Context, Result, bail};
 
-use crate::toolchain::config::{self, PATCHED_CRATES};
-use crate::util::{self, apply_patch, download, rm_rf, sha256_file, up_to_date, write_stamp};
+use crate::toolchain::config;
+use crate::util::{self, download, rm_rf, sha256_file, up_to_date, write_stamp};
 
 struct Dirs {
-    patches: PathBuf,
     vendor: PathBuf,
     cache: PathBuf,
     stamps: PathBuf,
 }
 
-/// Restores the two parts of vendor/: patched crates and cosmocc, each
-/// idempotent on its own stamp. std itself comes from the toolchain's rust-src.
+/// Restores vendor/cosmocc, idempotent on its stamp. std and libc come
+/// from the toolchain's rust-src and crates.io as they are.
 pub fn run(force: bool, local_cosmocc: Option<&Path>) -> Result<()> {
     let root = util::repo_root();
     let dirs = Dirs {
-        patches: root.join("patches"),
         vendor: root.join("vendor"),
         cache: root.join("cache"),
         stamps: root.join("vendor/.stamps"),
     };
-    config::check_std_libc()?;
-    fetch_crates(&dirs, force)?;
+    // what setup made before libc stopped needing a patch
+    rm_rf(&dirs.vendor.join("patches"))?;
+    match fs::remove_file(dirs.stamps.join("libc")) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+        _ => {}
+    }
     match local_cosmocc {
         Some(dir) => link_cosmocc(&dirs, dir)?,
         None => fetch_cosmocc(&dirs, force)?,
     }
     println!("ready: {}", dirs.vendor.display());
-    Ok(())
-}
-
-/// vendor/patches/<name> = pristine crates.io source + <name>.patch
-fn fetch_crates(dirs: &Dirs, force: bool) -> Result<()> {
-    let crates_dir = dirs.vendor.join("patches");
-    fs::create_dir_all(&crates_dir)?;
-    for &(name, ver) in PATCHED_CRATES {
-        let patch = dirs.patches.join(format!("{name}.patch"));
-        let dir = crates_dir.join(name);
-        let stamp_file = dirs.stamps.join(name);
-        let stamp = format!("{name}-{ver} patch:{}", sha256_file(&patch)?);
-        if !force && up_to_date(&dir, &stamp_file, &stamp) {
-            println!("==> {name} up to date, skipping");
-            continue;
-        }
-        rm_rf(&dir)?;
-        let extracted = crates_dir.join(format!("{name}-{ver}"));
-        rm_rf(&extracted)?;
-
-        let cratefile = dirs.cache.join(format!("{name}-{ver}.crate"));
-        download(&config::crate_url(name, ver), &cratefile)?;
-        util::run(
-            Command::new("tar")
-                .arg("-xzf")
-                .arg(&cratefile)
-                .arg("-C")
-                .arg(&crates_dir),
-        )?;
-        fs::rename(&extracted, &dir)?;
-        apply_patch(&crates_dir, &patch)?;
-        write_stamp(&stamp_file, &stamp)?;
-    }
-
-    for entry in fs::read_dir(&crates_dir)? {
-        let entry = entry?;
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        if !PATCHED_CRATES.iter().any(|&(n, _)| n == name) {
-            println!("==> removing stale vendor/patches/{name}");
-            rm_rf(&entry.path())?;
-            match fs::remove_file(dirs.stamps.join(&*name)) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
-                _ => {}
-            }
-        }
-    }
     Ok(())
 }
 

@@ -22,7 +22,7 @@ pub struct AuditArgs {
     /// straight to cosmo
     #[arg(long)]
     all: bool,
-    /// Rewrite patches/std-imports.txt from this build instead of checking
+    /// Rewrite audit/std-imports.txt from this build instead of checking
     /// against it
     #[arg(long)]
     update_std_imports: bool,

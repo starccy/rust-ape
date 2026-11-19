@@ -34,9 +34,7 @@ pub(super) fn write_reports(
     let mut t = String::from("function\tstatus\tfamilies\timported by\n");
     for (func, crates) in imports {
         let crates = crates.iter().cloned().collect::<Vec<_>>().join(" ");
-        let (status, fam) = if func.starts_with("__ape_shim_") {
-            ("shim", "")
-        } else if let Some(r) = flagged.get(func.as_str()) {
+        let (status, fam) = if let Some(r) = flagged.get(func.as_str()) {
             (r.verdict, r.families.as_str())
         } else {
             ("direct", "")

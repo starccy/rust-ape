@@ -10,12 +10,11 @@ use anyhow::{Context, Result, bail};
 
 use self::std_cache::{
     clean_std, purge_older_linked, purge_proc_macros, purge_stale_shim_links, std_stamp,
-    verify_std_redirects,
 };
 use crate::host::link;
 use crate::metadata::{self, Metadata};
+use crate::toolchain::config;
 pub use crate::toolchain::config::TARGETS;
-use crate::toolchain::config::{self, PATCHED_CRATES};
 use crate::util;
 
 /// Extra flags handed to every C dependency.
@@ -57,6 +56,8 @@ pub struct Options {
     /// Link cosmocc's tiny runtime (-mtiny), which drops the built-in
     /// --strace/--ftrace machinery in exchange for a smaller binary
     pub tiny: bool,
+    /// Keep the .symtab.* entries in the zip store
+    pub symtab: bool,
     /// Force a std/libc rebuild (useful after hand-editing vendor/library)
     pub clean_std: bool,
     /// Build only this package of the project's workspace
@@ -110,7 +111,6 @@ pub fn run(args: &Options) -> Result<()> {
             cmd.args(["--example", e]);
         }
         util::run(&mut cmd)?;
-        verify_std_redirects(target_dir, profile, triple)?;
     }
 
     for target in &targets {
@@ -135,7 +135,7 @@ pub fn run(args: &Options) -> Result<()> {
                 bail!("{} not found. wrong binary name? pass --bin", p.display());
             }
         }
-        apelink(&session.root, &inputs, &output, args.tiny)?;
+        apelink(&session.root, &inputs, &output, args.tiny || !args.symtab)?;
         if let Some(spec) = &bundle_spec {
             bundle::apply_to_build(spec, &inputs[0], &output, &target.name)?;
         }
@@ -176,17 +176,15 @@ impl Session {
             .canonicalize()
             .with_context(|| format!("no such project directory: {}", project.display()))?;
         preflight(&root)?;
-        config::check_std_libc()?;
 
         let meta = metadata::load(&project)?;
         let target_dir = meta.target_directory.clone();
-        verify_patches(&root, &meta)?;
         let profile = if release { "release" } else { "debug" };
 
         // cargo treats build-std's std and libc as non-local and won't notice their
         // sources changing, so compare the SDK's stamp against what this project
         // last built with and wipe the cache when they disagree.
-        let std_stamp = std_stamp(&root)?;
+        let std_stamp = std_stamp()?;
         let stale = fs::read_to_string(target_dir.join("ape/.std-stamp"))
             .map(|s| s.trim() != std_stamp)
             .unwrap_or(true);
@@ -263,50 +261,6 @@ fn preflight(root: &Path) -> Result<()> {
         );
     }
     Ok(())
-}
-
-// Fails if a patched crate resolved to crates.io instead of vendor/patches,
-// which happens when the registry gets a newer version in the same compat range.
-fn verify_patches(root: &Path, meta: &Metadata) -> Result<()> {
-    let mut bad = Vec::new();
-    for &(name, ver) in PATCHED_CRATES {
-        for p in &meta.packages {
-            if p.name == name && p.from_registry() && compat_range(&p.version) == compat_range(ver)
-            {
-                bad.push((name, ver, p.version.as_str()));
-            }
-        }
-    }
-    if bad.is_empty() {
-        return Ok(());
-    }
-    let mut msg =
-        String::from("these crates still resolve to crates.io, so their patches are inert:\n");
-    for (name, ver, got) in &bad {
-        msg += &format!(
-            "  {name} {got} came from the registry, not vendor/patches (patch targets {ver})\n"
-        );
-    }
-    msg += "to fix:\n";
-    for (name, ver, _) in &bad {
-        msg += &format!(
-            "  1) check the project's Cargo.toml has, under [patch.crates-io], {name} = {{ path = \"{}\" }}\n  2) run `cargo update -p {name} --precise {ver}` in the project\n",
-            root.join("vendor/patches").join(name).display()
-        );
-    }
-    bail!(msg);
-}
-
-/// The leading part of a version that cargo treats as one compatible range:
-/// the major, or major.minor while the major is still 0.
-fn compat_range(version: &str) -> &str {
-    let mut end = version.find('.').unwrap_or(version.len());
-    if &version[..end] == "0" {
-        end = version[end + 1..]
-            .find('.')
-            .map_or(version.len(), |i| end + 1 + i);
-    }
-    &version[..end]
 }
 
 /// One executable to apelink: a bin, or an example (whose `.com.dbg` lands
@@ -411,10 +365,7 @@ impl Session {
         if !rustflags.is_empty() {
             rustflags.push(' ');
         }
-        // rust_ape_shim: arms the __ape_shim_* redirects in the patched crates.
-        // With --target set, RUSTFLAGS reaches target units only, so host build
-        // scripts keep linking the real libc symbols.
-        rustflags.push_str("--cfg rustix_use_libc --cfg rust_ape_shim");
+        rustflags.push_str("--cfg rustix_use_libc");
         // cargo doesn't rebuild a crate when RUSTC_WRAPPER changes what it does,
         // so a hash of the rewrite's source goes in here
         rustflags.push_str(&format!(
@@ -477,11 +428,13 @@ impl Session {
         for var in ["CFLAGS", "CXXFLAGS"] {
             let user = std::env::var(format!("{var}_{t}")).unwrap_or_default();
             // guard=global keeps things working when a -sys crate forces
-            // -fstack-protector back on
+            // -fstack-protector back on. The clash protection touches every
+            // page of a large frame, which the fork's lazily committed
+            // Windows stacks need.
             cmd.env(
             format!("{var}_{t}"),
             format!(
-                "-fno-stack-protector -mstack-protector-guard=global{tiny} {} -include {} {user}",
+                "-fno-stack-protector -mstack-protector-guard=global -fstack-clash-protection{tiny} {} -include {} {user}",
                 C_PREDEFS.join(" "),
                 root.join("scripts/cdeps-predef.h").display()
             ),
@@ -495,16 +448,40 @@ impl Session {
             "-Z",
             "build-std=std,panic_abort,panic_unwind",
             "-Z",
-            "build-std-features=",
+            "build-std-features=panic-unwind",
         ]);
-        // std is built from the toolchain's own rust-src, unpatched. The one
-        // thing it has to pick up is the cosmo-adapted libc, and a patch given
-        // on the command line reaches the build-std graph where the project's
-        // own [patch] table does not.
+        // Source paths in panic locations and debug info are the build
+        // machine's, down to the user name. trim-paths rewrites them to
+        // package-relative ones, for std and the registry crates too.
+        cmd.args(["-Z", "trim-paths"]);
+        // A project's own .cargo/config.toml may name a linker for the
+        // triple, which would beat the one in the target spec. The
+        // command line beats both.
         cmd.arg("--config").arg(format!(
-            "patch.crates-io.libc.path={:?}",
-            root.join("vendor/patches/libc").display().to_string()
+            "target.{triple}.linker=\"{}\"",
+            root.join("generated")
+                .join(format!("linker-{arch}.bash"))
+                .display()
         ));
+        cmd.arg("--config").arg(format!(
+            "profile.{}.trim-paths=\"all\"",
+            if self.profile == "release" {
+                "release"
+            } else {
+                "dev"
+            }
+        ));
+        // Under the dev profile build-std would leave std at opt-level 0,
+        // where rustup's prebuilt std is optimized. These crates of the
+        // std graph get the prebuilt's level. A project depending on
+        // hashbrown itself gets that optimized too; libc stays out since
+        // it gains nothing from it.
+        if self.profile != "release" {
+            for krate in STD_OPTIMIZED {
+                cmd.arg("--config")
+                    .arg(format!("profile.dev.package.{krate}.opt-level=3"));
+            }
+        }
         cmd.arg("--target").arg(&target_json);
         if self.profile == "release" {
             cmd.arg("--release");
@@ -512,6 +489,24 @@ impl Session {
         Ok(cmd)
     }
 }
+
+/// The build-std crates built optimized in debug builds
+const STD_OPTIMIZED: &[&str] = &[
+    "core",
+    "alloc",
+    "std",
+    "compiler_builtins",
+    "panic_abort",
+    "panic_unwind",
+    "unwind",
+    "std_detect",
+    "proc_macro",
+    "rustc-std-workspace-core",
+    "rustc-std-workspace-alloc",
+    "rustc-std-workspace-std",
+    "rustc-literal-escaper",
+    "hashbrown",
+];
 
 /// The flags that pick packages and features, the same for build and test
 pub fn selection_args(
@@ -545,8 +540,9 @@ fn dbg_path(target_dir: &Path, profile: &str, target: &PackTarget, triple: &str)
     dir.join(format!("{}.com.dbg", target.name))
 }
 
-/// Fuses the per-arch ELFs, in TARGETS order, into the APE at output
-pub fn apelink(root: &Path, inputs: &[PathBuf], output: &Path, tiny: bool) -> Result<()> {
+/// Fuses the per-arch ELFs, in TARGETS order, into the APE at output.
+/// With strip the symbol tables stay out of the zip store.
+pub fn apelink(root: &Path, inputs: &[PathBuf], output: &Path, strip: bool) -> Result<()> {
     if let Some(parent) = output.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -557,8 +553,8 @@ pub fn apelink(root: &Path, inputs: &[PathBuf], output: &Path, tiny: bool) -> Re
     // on it, so fall back to linking without it.
     let mut with_m1 = util::ape_command(&bin.join("apelink"));
     // the tiny runtime has no backtrace printer to read .symtab.* back, so
-    // embedding the symbol tables would be dead weight
-    if tiny {
+    // there the symbol tables would be dead weight either way
+    if strip {
         with_m1.arg("-s");
     }
     with_m1
@@ -574,7 +570,7 @@ pub fn apelink(root: &Path, inputs: &[PathBuf], output: &Path, tiny: bool) -> Re
     if !with_m1.status().context("could not run apelink")?.success() {
         eprintln!("warn: apelink -M failed; linking without Apple Silicon support");
         let mut plain = util::ape_command(&bin.join("apelink"));
-        if tiny {
+        if strip {
             plain.arg("-s");
         }
         plain

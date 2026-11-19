@@ -46,9 +46,6 @@ jobs:
       # lld for host_layout's test library, sqlite3 for host_sqlite's database
       - run: sudo apt-get install -y --no-install-recommends lld sqlite3
 
-      # every shim symbol must be referenced by a patch or by libcosmo.a
-      - run: ./patches/check-symbols.sh
-
       # find the mismatch struct size between musl and cosmo
       - run: python3 scripts/struct-scan.py
 

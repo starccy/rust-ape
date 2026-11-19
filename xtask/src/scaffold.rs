@@ -1,4 +1,4 @@
-use crate::toolchain::config::{self, PATCHED_CRATES};
+use crate::toolchain::config;
 use crate::util;
 use anyhow::{Context, Result, bail};
 use std::fs;
@@ -43,15 +43,6 @@ pub fn run(args: &Options) -> Result<()> {
         bail!("not a valid package name: {name:?} (use --name)");
     }
 
-    // All patch entries go in unconditionally: cargo ignores the ones nothing
-    // depends on, and build verifies the rest actually took effect.
-    let mut patches = String::new();
-    for &(c, _) in PATCHED_CRATES {
-        patches += &format!(
-            "{c} = {{ path = \"{}\" }}\n",
-            root.join("vendor/patches").join(c).display()
-        );
-    }
     fs::write(
         dir.join("Cargo.toml"),
         format!(
@@ -64,13 +55,7 @@ edition = "2024"
 # What cosmo offers beyond libc: which host we actually landed on, cpu and
 # memory info, and so on. Drop it if you don't need any of that.
 ape = {{ path = "{ape}" }}
-
-# rust-ape: these crates come from the SDK's cosmo-adapted copies. Entries
-# nothing depends on cost nothing, so there's no need to prune them. If a
-# newer crates.io release ever orphans one, `cargo xtask build` says so and
-# tells you which `cargo update --precise` fixes it.
-[patch.crates-io]
-{patches}"#,
+"#,
             ape = root.join("crates/ape").display()
         ),
     )?;
