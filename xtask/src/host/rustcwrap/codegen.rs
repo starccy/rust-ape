@@ -306,7 +306,7 @@ pub(super) fn variadic(f: &syn::ForeignItemFn, sym: &str, lib: &str, tag: &str) 
 #[repr(C)]
 {cfgs}pub struct {ty};
 #[allow(warnings, clippy::all)]
-#[export_name = "__ape_variadic_{tag}_{name}"]
+#[unsafe(export_name = "__ape_variadic_{tag}_{name}")]
 {cfgs}static __APE_VALUE_{name}: {ty} = {ty};
 #[allow(warnings, clippy::all)]
 {cfgs}unsafe extern "C" {{

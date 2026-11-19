@@ -142,6 +142,14 @@ fn build(session: &Session, args: &Options) -> Result<Vec<TestBin>> {
         .join("ape")
         .join(session.profile)
         .join("tests");
+    // two packages may each have a test called the same, so a name that
+    // repeats gets its package in front
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    for (_, kind, target) in found.keys() {
+        if kind == "test" {
+            *seen.entry(target.clone()).or_default() += 1;
+        }
+    }
     let mut bins = Vec::new();
     for ((package_id, kind, target), (src, package_dir, exes)) in found {
         if exes.len() != TARGETS.len() {
@@ -154,6 +162,9 @@ fn build(session: &Session, args: &Options) -> Result<Vec<TestBin>> {
             .find(|p| p.id == package_id)
             .map_or(target.as_str(), |p| p.name.as_str());
         let name = match kind.as_str() {
+            "test" if seen.get(&target).copied().unwrap_or(0) > 1 => {
+                format!("{package}-{target}")
+            }
             "test" => target.clone(),
             "lib" | "proc-macro" if package.replace('-', "_") == target => {
                 format!("{package}-unit")
@@ -161,7 +172,7 @@ fn build(session: &Session, args: &Options) -> Result<Vec<TestBin>> {
             _ => format!("{target}-{kind}"),
         };
         let path = out_dir.join(format!("{name}.com"));
-        apelink(&session.root, &exes, &path, args.tiny)
+        apelink(&session.root, &exes, &path, true)
             .with_context(|| format!("linking test binary {name}"))?;
         bins.push(TestBin {
             src,

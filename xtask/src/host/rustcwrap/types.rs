@@ -136,7 +136,10 @@ impl Types {
     }
 
     // the alias a path names, from `scope`: the module's own first, then
-    // the one whose module the path's leading segments fit
+    // among those whose module the path's leading segments fit, the one
+    // in the module nearest to `scope` (a crate with one module per
+    // library version defines the same names in each, and only the
+    // sibling is compiled in)
     fn alias(&self, scope: usize, path: &syn::Path) -> Option<&Alias> {
         let last = path.segments.last()?;
         if !last.arguments.is_none() {
@@ -161,14 +164,20 @@ impl Types {
             .iter()
             .filter(|s| !matches!(s.as_str(), "crate" | "self" | "super"))
             .collect();
-        list.iter().find(|a| {
-            let mp = &self.scopes[a.scope];
-            mp.len() >= lead.len()
-                && mp[mp.len() - lead.len()..]
-                    .iter()
-                    .zip(&lead)
-                    .all(|(x, y)| x == *y)
-        })
+        let here = &self.scopes[scope];
+        list.iter()
+            .filter(|a| {
+                let mp = &self.scopes[a.scope];
+                mp.len() >= lead.len()
+                    && mp[mp.len() - lead.len()..]
+                        .iter()
+                        .zip(&lead)
+                        .all(|(x, y)| x == *y)
+            })
+            .max_by_key(|a| {
+                let mp = &self.scopes[a.scope];
+                mp.iter().zip(here).take_while(|(x, y)| x == y).count()
+            })
     }
 
     fn companion_path(&self, a: &Alias, name: &str) -> String {

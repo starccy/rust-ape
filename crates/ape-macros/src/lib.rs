@@ -104,6 +104,14 @@ pub fn host_library(args: TokenStream, item: TokenStream) -> TokenStream {
 /// A callback with more than eight arguments gets, on macOS, an entry
 /// that lays out the ones Apple's arm64 packs on the stack, when the
 /// types say it packs any.
+///
+/// Nothing unwinds out of a callback into the library. A panic in the
+/// body aborts the process, as in any `extern "C" fn`. A C++ exception
+/// that the library throws underneath the callback, from a function the
+/// body called, and catches above it, does get there, but it passes over
+/// the callback's frames like a `longjmp` would: nothing in them is
+/// dropped. Don't hold a lock guard or anything else that relies on
+/// `Drop` across a call that can throw.
 #[proc_macro_attribute]
 pub fn host_callback(args: TokenStream, item: TokenStream) -> TokenStream {
     let spec = parse_macro_input!(args as spec::Spec);

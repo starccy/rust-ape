@@ -3,8 +3,12 @@
 // pointer through the tib, the way the getters in the fork's
 // libc/sysv/tlsasm.S do, and adds the variable's offset to it. The
 // variables stay in .tdata/.tbss, laid out by the linker.
+//
+// It also moves the x86-64 `fence seqcst` off the top of the stack, see
+// kX86Fence.
 
 #include "llvm/IR/IRBuilder.h"
+#include "llvm/IR/Instructions.h"
 #include "llvm/IR/InlineAsm.h"
 #include "llvm/IR/IntrinsicInst.h"
 #include "llvm/IR/Module.h"
@@ -40,7 +44,9 @@ const char kX86Base[] = "movl __hostos(%rip), %eax\n\t"
 
 const char kX86Off[] = "leaq ${2:c}@tpoff($1), $0";
 
-// thread pointer in x0, which is the address just past the tib
+// thread pointer in x0, which is the address just past the tib. the
+// call on the slow path keeps the return address itself: LLVM leaves LR
+// unsaved in a leaf function even with x30 among the clobbers
 const char kA64Base[] = "adrp x0, __hostos\n\t"
                         "ldr w0, [x0, :lo12:__hostos]\n\t"
                         "tbnz w0, #3, 1f\n\t"
@@ -48,7 +54,9 @@ const char kA64Base[] = "adrp x0, __hostos\n\t"
                         "ldr x0, [x0, #8]\n\t"
                         "cbnz x0, 2f\n"
                         "1:\n\t"
+                        "str x30, [sp, #-16]!\n\t"
                         "bl __get_tls_x0\n\t"
+                        "ldr x30, [sp], #16\n\t"
                         "b 3f\n"
                         "2:\n\t"
                         "add x0, x0, #1024\n"
@@ -57,8 +65,16 @@ const char kA64Base[] = "adrp x0, __hostos\n\t"
 const char kA64Off[] = "add $0, $1, :tprel_hi12:${2:c}\n\t"
                        "add $0, $0, :tprel_lo12_nc:${2:c}";
 
+// LLVM lowers a seqcst fence to a locked or of zero into the stack. With
+// a red zone that goes 64 bytes below rsp, where nothing is read back.
+// The targets here have none, so it lands on (%rsp), usually the return
+// address or a saved register, and the pop or ret that follows waits for
+// the locked store. The word below rsp is only or-ed with zero in one
+// instruction, so it is the same there without a red zone.
+const char kX86Fence[] = "lock orl $$0, -64(%rsp)";
+
 struct Target {
-  const char *base, *baseCons, *off;
+  const char *base, *baseCons, *off, *fence;
 };
 
 bool target(const Module &M, Target &T) {
@@ -66,11 +82,12 @@ bool target(const Module &M, Target &T) {
   if (TT.getEnvironment() != Triple::Musl)
     return false;
   if (TT.getArch() == Triple::x86_64) {
-    T = {kX86Base, "={rax},~{cc},~{dirflag},~{fpsr},~{flags}", kX86Off};
+    T = {kX86Base, "={rax},~{cc},~{dirflag},~{fpsr},~{flags}", kX86Off,
+         kX86Fence};
     return true;
   }
   if (TT.getArch() == Triple::aarch64) {
-    T = {kA64Base, "={x0},~{x30},~{cc}", kA64Off};
+    T = {kA64Base, "={x0},~{x30},~{cc}", kA64Off, nullptr};
     return true;
   }
   return false;
@@ -133,12 +150,36 @@ void rewrite(Module &M, const Target &T) {
   }
 }
 
+void rewriteFences(Module &M, const Target &T) {
+  SmallVector<FenceInst *, 8> fences;
+  for (Function &F : M)
+    for (BasicBlock &BB : F)
+      for (Instruction &I : BB)
+        if (auto *FI = dyn_cast<FenceInst>(&I))
+          if (FI->getOrdering() == AtomicOrdering::SequentiallyConsistent &&
+              FI->getSyncScopeID() == SyncScope::System)
+            fences.push_back(FI);
+  if (fences.empty())
+    return;
+  auto *IA = InlineAsm::get(
+      FunctionType::get(Type::getVoidTy(M.getContext()), false), T.fence,
+      "~{memory},~{cc},~{dirflag},~{fpsr},~{flags}", /*hasSideEffects=*/true);
+  for (FenceInst *FI : fences) {
+    CallInst *CI = CallInst::Create(IA, "", FI->getIterator());
+    CI->addFnAttr(Attribute::NoUnwind);
+    CI->setDebugLoc(FI->getDebugLoc());
+    FI->eraseFromParent();
+  }
+}
+
 struct TlsRewrite : PassInfoMixin<TlsRewrite> {
   PreservedAnalyses run(Module &M, ModuleAnalysisManager &) {
     Target T;
     if (!target(M, T))
       return PreservedAnalyses::all();
     rewrite(M, T);
+    if (T.fence)
+      rewriteFences(M, T);
     return PreservedAnalyses::none();
   }
   static bool isRequired() { return true; }
