@@ -92,6 +92,72 @@ pub fn is_qemu_user() -> bool {
     unsafe { IsQemuUser() != 0 }
 }
 
+// -------------------------------- writable /zip --------------------------------
+
+/// Links the code that makes `/zip` writable.
+///
+/// Call it once at the top level of the binary crate. Files under `/zip`
+/// can then be created, changed, renamed and removed. Without it those
+/// calls fail with `EROFS`, as they do in a stock build.
+///
+/// `writable_zip!()` writes every change back into the executable itself,
+/// which costs a rewrite of the whole file each time a file is closed.
+///
+/// `writable_zip!(overlay = true)` leaves the executable alone and keeps the
+/// changes in `<executable>.data/` beside it. [`merge_zip_overlay`], or
+/// running the program with `--zip-merge`, folds that directory into the
+/// executable and removes it.
+///
+/// ```ignore
+/// ape::writable_zip!();
+///
+/// fn main() {
+///     std::fs::write("/zip/config.toml", "volume = 7\n").unwrap();
+/// }
+/// ```
+#[macro_export]
+macro_rules! writable_zip {
+    () => {
+        $crate::writable_zip!(overlay = false);
+    };
+    (overlay = false) => {
+        const _: () = {
+            unsafe extern "C" {
+                fn __zipos_wopen();
+            }
+            #[used]
+            static KEEP: unsafe extern "C" fn() = __zipos_wopen;
+        };
+    };
+    (overlay = true) => {
+        const _: () = {
+            unsafe extern "C" {
+                fn __zipos_ovl_wopen();
+            }
+            #[used]
+            static KEEP: unsafe extern "C" fn() = __zipos_ovl_wopen;
+        };
+    };
+}
+
+unsafe extern "C" {
+    unsafe fn __zipos_merge() -> c_int;
+}
+
+/// Writes what `<executable>.data/` holds into the executable and removes
+/// the directory. Does nothing when there is no such directory.
+///
+/// Fails with `ResourceBusy` while another instance of the program runs,
+/// and with `Unsupported` in a program that doesn't have
+/// `writable_zip!(overlay = true)`.
+pub fn merge_zip_overlay() -> std::io::Result<()> {
+    if unsafe { __zipos_merge() } == 0 {
+        Ok(())
+    } else {
+        Err(std::io::Error::last_os_error())
+    }
+}
+
 // -------------------------------- system info --------------------------------
 
 unsafe extern "C" {
